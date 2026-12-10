@@ -83,16 +83,46 @@ export function reviewPanel(context, card, status) {
   );
 }
 
+function pathStack(fromPath, toPath) {
+  return el('div', { className: 'stack' },
+    el('code', {}, fromPath),
+    el('span', { className: 'muted', 'aria-hidden': 'true' }, '↓'),
+    el('code', { className: 'literal' }, toPath)
+  );
+}
+
+function migrationBlock(plan) {
+  const migrations = plan.migrations ?? [];
+  if (!migrations.length) {
+    return null;
+  }
+  const rows = migrations.map(row => [
+    row.entry,
+    '#' + row.credential,
+    row.reviewer,
+    el('div', { className: 'flow' }, row.claims.map(claim =>
+      pathStack(claim.from?.path, claim.to?.path))),
+    stamp(row.signature)
+  ]);
+  return el('div', { className: 'flow' },
+    el('h3', {}, '本批承认的迁移凭据'),
+    table(['入口', '凭据', '复核人', '旧路径 → 新路径', '签发签名'], rows),
+    el('p', { className: 'muted' }, '发行回执与实际发布均使用凭据核验通过的本批新路径。')
+  );
+}
+
 function previewTable(plan) {
   if (!plan.eligible) {
     return table(['入口', '阻断原因', '关联证据'], plan.holds.map(row => [
-      row.entry,
+      row.entry ?? '整批',
       copy[row.reason] ?? row.reason,
-      row.detail?.path ?? row.detail?.slot ?? row.slot
+      row.detail?.path ?? row.detail?.slot ?? row.slot ??
+        (Array.isArray(row.detail?.claims) ? row.detail.claims.map(item => item.toPath).join('、') : null)
     ]));
   }
   return el('div', { className: 'flow' },
     el('p', {}, plan.entries.length + ' 个入口 · ' + plan.files.length + ' 个路径 · ' + bytes(plan.totalBytes)),
+    migrationBlock(plan),
     table(['交付路径', '摘要', '体积', '使用入口'], plan.files.map(file => [
       el('code', {}, file.path), stamp(file.digest), bytes(file.size), file.owners.join('、')
     ]))

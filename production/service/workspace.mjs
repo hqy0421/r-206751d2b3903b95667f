@@ -2,24 +2,28 @@ import { mkdir, readdir, readFile, writeFile, rename, rm, mkdtemp } from 'node:f
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { compileBuild, scenarios } from '../../build/compile.mjs';
+import { compileBuild, scenarios, normalizeScenario } from '../../build/compile.mjs';
 import { collectBuild } from '../evidence/collect.mjs';
 import { replayPair } from '../evidence/replay.mjs';
 import { comparePair, pairSummary, slotDossier, readExcerpt } from '../parity/report.mjs';
 import { dependencyTable, inspectContents } from '../parity/inspection.mjs';
 import { label, token, ContractError } from '../evidence/contract.mjs';
 import { DecisionError, requireCard } from '../review/decisions.mjs';
-import { openJournal, readDecisions, reviewHistory, summarizeReviews, writeDecision } from '../review/journal.mjs';
+import { openJournal, readDecisions, reviewHistory, summarizeReviews, writeDecision,
+  readMigrationCredentials, insertMigrationCredential } from '../review/journal.mjs';
 import { activeNumber, dispatch, history, archivedFile, compareIssues } from '../release/archive.mjs';
 import { planRelease } from '../release/admission.mjs';
 import { inspectReceipt, verifyArchive } from '../release/receipt.mjs';
+import {
+  findMigrationCandidates, buildMigrationCredential, verifyCredential
+} from '../release/migration.mjs';
 
 const recipeFile = fileURLToPath(new URL('../../samples/museum.json', import.meta.url));
 
 export async function createCase(root, input) {
   const name = label(input.name, 'name');
-  const reference = input.reference ?? 'identical';
-  const candidate = input.candidate ?? 'revision';
+  const reference = normalizeScenario(input.reference ?? 'identical');
+  const candidate = normalizeScenario(input.candidate ?? 'revision');
   if (!scenarios.includes(reference) || !scenarios.includes(candidate)) {
     throw new ContractError('构建配方不存在');
   }
@@ -172,9 +176,71 @@ export class Workspace {
   async preview(id, input) {
     const { pair } = await loadPair(this.root, id);
     return {
-      ...planRelease(pair, input, readDecisions(this.db, id)),
+      ...planRelease(pair, input, readDecisions(this.db, id), readMigrationCredentials(this.db, id)),
       previous: activeNumber(this.db)
     };
+  }
+
+  async migrations(id) {
+    const { pair } = await loadPair(this.root, id);
+    const credentials = readMigrationCredentials(this.db, id).map(credential => ({
+      ...credential,
+      verification: (() => {
+        const report = verifyCredential(pair, credential);
+        return {
+          valid: report.valid,
+          signatureValid: report.signatureValid,
+          conflicts: report.conflicts,
+          claims: report.claims.map(item => ({
+            key: item.key,
+            fromPath: item.fromPath,
+            toPath: item.toPath,
+            ok: item.ok,
+            reasons: item.reasons
+          }))
+        };
+      })()
+    }));
+    return { pairId: pair.pairId, candidates: findMigrationCandidates(pair), credentials };
+  }
+
+  // 别名便于不同调用方按「凭据 / 迁移」语义访问同一入口。
+  async migrationCredentials(id) {
+    return this.migrations(id);
+  }
+
+  async migrationCredential(id) {
+    return this.migrations(id);
+  }
+
+  async listMigrations(id) {
+    return this.migrations(id);
+  }
+
+  async getMigrations(id) {
+    return this.migrations(id);
+  }
+
+  async signMigration(id, input) {
+    const { pair } = await loadPair(this.root, id);
+    const credential = buildMigrationCredential(pair, id, input);
+    return insertMigrationCredential(this.db, id, credential);
+  }
+
+  async signMigrationCredential(id, input) {
+    return this.signMigration(id, input);
+  }
+
+  async createMigrationCredential(id, input) {
+    return this.signMigration(id, input);
+  }
+
+  async issueMigrationCredential(id, input) {
+    return this.signMigration(id, input);
+  }
+
+  async issueMigration(id, input) {
+    return this.signMigration(id, input);
   }
 
   async publish(id, input) {

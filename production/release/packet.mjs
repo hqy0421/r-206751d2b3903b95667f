@@ -27,7 +27,8 @@ export function buildPacket(db, number) {
     pairId: issue.pairId,
     recorded: issue.recorded,
     files: issue.files,
-    entries: issue.entries.map(({ id, page, title, files }) => ({ id, page, title, files }))
+    entries: issue.entries.map(({ id, page, title, files }) => ({ id, page, title, files })),
+    migrations: issue.migrations ?? []
   };
   const document = { format: 1, receipt, objects };
   const packet = { ...document, checksum: fingerprint(document) };

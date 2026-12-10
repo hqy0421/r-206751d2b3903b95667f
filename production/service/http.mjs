@@ -9,7 +9,10 @@ import { currentPublication, openActiveEntry } from '../release/publication.mjs'
 const web = new URL('../web/', import.meta.url);
 const assets = new Set([
   'index.html', 'app.mjs', 'dom.mjs', 'cases.mjs', 'inspect.mjs',
-  'review.mjs', 'releases.mjs', 'packets.mjs', 'replay.mjs', 'theme.css'
+  'review.mjs', 'releases.mjs', 'packets.mjs', 'replay.mjs', 'migrations.mjs', 'theme.css'
+]);
+const migrationOperations = new Set([
+  'migrations', 'migration', 'migration-credentials', 'migrationCredential', 'credentials'
 ]);
 const contentTypes = {
   '.html': mediaTypes.page,
@@ -107,6 +110,9 @@ async function readApi(workspace, response, parts, query) {
     if (operation === 'replay' && parts.length === 4) {
       return result(response, await workspace.replay(id));
     }
+    if (migrationOperations.has(operation) && parts.length === 4) {
+      return result(response, await workspace.migrations(id));
+    }
     if (operation === 'graph' && parts.length === 5) {
       return result(response, await workspace.graph(id, entry));
     }
@@ -144,6 +150,9 @@ async function writeApi(workspace, request, response, parts) {
     }
     if (operation === 'publish') {
       return json(response, 201, await workspace.publish(id, data));
+    }
+    if (migrationOperations.has(operation)) {
+      return json(response, 201, await workspace.signMigration(id, data));
     }
   }
   return json(response, 404, { error: '未知操作入口' });

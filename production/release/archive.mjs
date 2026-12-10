@@ -1,5 +1,5 @@
 import { digest, label } from '../evidence/contract.mjs';
-import { readDecisions, transaction } from '../review/journal.mjs';
+import { readDecisions, readMigrationCredentials, transaction } from '../review/journal.mjs';
 import { DecisionError } from '../review/decisions.mjs';
 import { planRelease } from './admission.mjs';
 
@@ -13,7 +13,7 @@ export function dispatch(db, caseId, pair, input) {
     if (input.previous !== previous) {
       throw new DecisionError('active-changed', '活动发行已改变，请重新确认批次');
     }
-    const plan = planRelease(pair, input, readDecisions(db, caseId));
+    const plan = planRelease(pair, input, readDecisions(db, caseId), readMigrationCredentials(db, caseId));
     if (!plan.eligible) {
       throw new DecisionError('release-held', '该批次未获准入', plan.holds);
     }
@@ -32,6 +32,7 @@ export function dispatch(db, caseId, pair, input) {
       recorded,
       entries: plan.entries,
       files: plan.files,
+      migrations: plan.migrations,
       totalBytes: plan.totalBytes
     };
     const result = db.prepare(

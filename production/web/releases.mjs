@@ -42,6 +42,31 @@ export async function issueIndex(context) {
   );
 }
 
+function migrationReceiptPanel(issue) {
+  const migrations = issue.migrations ?? [];
+  if (!migrations.length) {
+    return null;
+  }
+  return panel('迁移凭据 · 本批放行依据',
+    table(['入口', '凭据', '复核人', '说明', '旧路径 → 新路径', '签发时间', '签名'],
+      migrations.map(row => [
+        row.entry,
+        '#' + row.credential,
+        row.reviewer,
+        row.note || '—',
+        el('div', { className: 'flow' }, row.claims.map(claim =>
+          el('div', { className: 'stack' },
+            el('code', {}, claim.from?.path),
+            el('span', { className: 'muted' }, '↓'),
+            el('code', { className: 'literal' }, claim.to?.path)))),
+        date(row.recorded),
+        stamp(row.signature)
+      ])
+    ),
+    el('p', { className: 'muted' }, '回执中的封存清单与实际发布地址均使用本批新路径；旧路径不再随本批发行。')
+  );
+}
+
 function integrityPanel(context, issue) {
   const output = el('div', { className: 'flow' });
   return panel('实物复验',
@@ -143,6 +168,7 @@ export async function issueDesk(context) {
         row.missing ? '记录缺失' : date(row.recorded)
       ])
     ) : empty('该批次的证据一致，无需例外批准。')),
+    migrationReceiptPanel(issue),
     integrityPanel(context, issue),
     comparePanel(context, issue)
   );

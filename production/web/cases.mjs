@@ -2,6 +2,7 @@ import { api, badge, button, bytes, copy, date, el, empty, facts, field, header,
 import { entryInspection } from './inspect.mjs';
 import { reviewPanel, batchPanel } from './review.mjs';
 import { replayPanel } from './replay.mjs';
+import { migrationPanel } from './migrations.mjs';
 
 function scenarioSelect(name, scenarios, selected) {
   return el('select', { name }, scenarios.map(id =>
@@ -119,6 +120,7 @@ export async function caseDesk(context) {
     panel('入口证据', entryCards(audit, chosen)),
     views,
     card ? reviewPanel(context, card, status) : null,
+    migrationPanel(context),
     batchPanel(context, audit)
   );
 }

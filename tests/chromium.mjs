@@ -5,6 +5,7 @@ import { join, dirname, resolve } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sandbox, serve } from './fixtures.mjs';
+import { canonical } from '../production/evidence/contract.mjs';
 
 const chromeExe = process.env.CHROME_PATH ??
   'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -234,6 +235,96 @@ async function renderPublished(page, origin, issue, entry, expected) {
   return { ...catalog, ...metrics };
 }
 
+async function migrationBrowserFlow(page, origin, workspace) {
+  const moved = await workspace.create({ name: '图例迁移浏览器核验', reference: 'identical', candidate: 'moved' });
+  const legendExpected = canonical({ map: '图集', plate: '图版', note: '编目笺' });
+  await page.open(origin + '/#cases/' + moved.id);
+  await page.wait(expected => document.querySelector('h1')?.textContent === expected, moved.name);
+
+  // 迁移面板自动读取候选：唯一一条有效线索默认勾选，指向新路径。
+  const claim = await page.wait(() => {
+    const box = document.querySelector('[name=migration-claim]');
+    return box && box.checked && box.value.includes('data/catalog/legend.json') ? box.value : false;
+  });
+  assert.match(JSON.parse(claim).fromPath, /^data\/legend\.json$/);
+
+  // 仅在迁移面板自己的表单里填写，避免命中差异复核对话框中同名的 reviewer/note。
+  await page.run(() => {
+    const form = document.querySelector('[name=migration-claim]').closest('form');
+    form.querySelector('[name=reviewer]').value = '浏览器迁移复核员';
+    form.querySelector('[name=note]').value = '合并展馆目录后图例原样迁入新路径，引用完整';
+  });
+  await page.click('签发迁移凭据');
+  const noticeText = await page.wait(() => {
+    const node = document.querySelector('#notice');
+    return node?.textContent.includes('迁移凭据 #1 已签发') ? node.textContent : false;
+  });
+  assert.ok(noticeText);
+  await page.wait(() => [...document.querySelectorAll('.badge')].some(node => node.textContent.trim() === '凭据有效'));
+
+  // 三个入口整批核对准入：迁移凭据核销位置差异与阅读器引用变更。
+  await selectEntries(page, 'atlas', 'desk', 'print');
+  await page.fill('operator', '浏览器迁移发行员');
+  await page.click('核对准入');
+  await page.wait(() => {
+    const plan = document.querySelector('[data-plan]');
+    return plan?.textContent.includes('可以发行') &&
+      plan.textContent.includes('本批承认的迁移凭据') &&
+      plan.textContent.includes('data/catalog/legend.json') ? true : false;
+  });
+  await page.click('确认发行');
+  const issue = await page.wait(() => Number(document.querySelector('h1')?.textContent.match(/^发行 #(\d+)$/)?.[1]) || false);
+
+  // 发行回执页出现迁移凭据面板，且清单/回执都写新路径。
+  await page.wait(() => document.body.textContent.includes('迁移凭据 · 本批放行依据') &&
+    document.body.textContent.includes('回执中的封存清单与实际发布地址均使用本批新路径'));
+  const receipt = workspace.receipt(issue);
+  assert.equal(receipt.migrations.length, 3);
+  assert.equal(workspace.verify(issue).complete, true);
+  assert.ok(receipt.files.some(file => file.path === 'data/catalog/legend.json'));
+  assert.ok(!receipt.files.some(file => file.path === 'data/legend.json'));
+
+  // 实际发布：新址字节原样可达，旧址不再封存（404），阅读器引用新路径。
+  const delivery = await page.run(async (base, number, expected) => {
+    const [newLegend, oldLegend, reader] = await Promise.all([
+      fetch(base + '/issues/' + number + '/data/catalog/legend.json'),
+      fetch(base + '/issues/' + number + '/data/legend.json'),
+      fetch(base + '/issues/' + number + '/assets/reader.js')
+    ]);
+    const legendText = await newLegend.text();
+    const readerText = await reader.text();
+    return {
+      newStatus: newLegend.status,
+      newBytesMatch: legendText === expected,
+      newMap: JSON.parse(legendText).map,
+      oldStatus: oldLegend.status,
+      readerNewPath: readerText.includes('data/catalog/legend.json'),
+      readerOldLiteral: readerText.includes("get('data/legend.json')")
+    };
+  }, origin, issue, legendExpected);
+  assert.equal(delivery.newStatus, 200);
+  assert.equal(delivery.newBytesMatch, true);
+  assert.equal(delivery.newMap, '图集');
+  assert.equal(delivery.oldStatus, 404);
+  assert.equal(delivery.readerNewPath, true);
+  assert.equal(delivery.readerOldLiteral, false);
+
+  // 真实打开发行后的港湾图集页：阅读器经新路径取到图例并渲染全部条目。
+  await page.open(origin + '/issues/' + issue + '/atlas.html');
+  const catalog = await page.wait(() => {
+    const root = document.querySelector('main[data-ready=yes]');
+    if (!root || root.dataset.catalog !== 'atlas') {
+      return false;
+    }
+    const items = [...root.querySelectorAll('li')].map(node => node.textContent);
+    return items.includes('港口潮线 · 图集') && items.includes('海图索引 · 编目笺')
+      ? { entry: root.dataset.catalog, items }
+      : false;
+  });
+
+  return { case: moved.name, issue, credential: 1, receiptMigrations: receipt.migrations.length, delivery, catalog };
+}
+
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== '--evidence')) {
   throw new Error('usage: npm run test:browser -- [--evidence output.json]');
@@ -291,6 +382,7 @@ try {
   assert.equal(live.status, 302);
   assert.equal(live.headers.get('location'), '/issues/' + issue + '/atlas.html');
   assert.equal((await fetch(origin + '/current/print')).status, 404);
+  const migration = await migrationBrowserFlow(page, origin, workspace);
   assert.equal(cdp.errors.length, 0, JSON.stringify(cdp.errors));
   const evidence = {
     recorded: new Date().toISOString(),
@@ -307,6 +399,7 @@ try {
       archiveComplete: workspace.verify(issue).complete,
       unselectedCurrentStatus: 404
     },
+    migration,
     published,
     unhandledPageExceptions: cdp.errors.length
   };
@@ -319,6 +412,12 @@ try {
     browser: evidence.browser,
     scenarios: evidence.faults.length + 1,
     issue: evidence.issue,
+    migration: {
+      issue: evidence.migration.issue,
+      receiptMigrations: evidence.migration.receiptMigrations,
+      delivery: evidence.migration.delivery,
+      atlasItems: evidence.migration.catalog.items
+    },
     resourceCounts: evidence.published.map(entry => entry.resources.length),
     unhandledPageExceptions: evidence.unhandledPageExceptions
   }));

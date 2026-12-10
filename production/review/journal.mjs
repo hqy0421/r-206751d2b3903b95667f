@@ -18,7 +18,11 @@ export function openJournal(directory) {
     'recorded TEXT NOT NULL, body TEXT NOT NULL)',
     '; CREATE TABLE IF NOT EXISTS objects (digest TEXT PRIMARY KEY, bytes BLOB NOT NULL)',
     '; CREATE TABLE IF NOT EXISTS active_issue (singleton INTEGER PRIMARY KEY CHECK(singleton=1),',
-    'number INTEGER NOT NULL REFERENCES issues(number))'
+    'number INTEGER NOT NULL REFERENCES issues(number))',
+    '; CREATE TABLE IF NOT EXISTS migration_credentials (',
+    'sequence INTEGER PRIMARY KEY, case_id TEXT NOT NULL, pair_id TEXT NOT NULL,',
+    'body TEXT NOT NULL, recorded TEXT NOT NULL)',
+    '; CREATE INDEX IF NOT EXISTS migration_scope ON migration_credentials(case_id,sequence)'
   ].join(' '));
   return db;
 }
@@ -95,4 +99,31 @@ export function summarizeReviews(db, caseId, pair) {
     counts[status.state] += 1;
   }
   return { statuses, counts, events: rows.length };
+}
+
+function decodeCredential(row) {
+  return {
+    ...JSON.parse(row.body),
+    sequence: row.sequence,
+    recorded: row.recorded
+  };
+}
+
+export function readMigrationCredentials(db, caseId) {
+  const sql = [
+    'SELECT sequence, body, recorded FROM migration_credentials',
+    'WHERE case_id=? ORDER BY sequence'
+  ].join(' ');
+  return db.prepare(sql).all(caseId).map(decodeCredential);
+}
+
+export function insertMigrationCredential(db, caseId, credential) {
+  return transaction(db, () => {
+    const result = db.prepare([
+      'INSERT INTO migration_credentials(case_id,pair_id,body,recorded)',
+      'VALUES(?,?,?,?)'
+    ].join(' ')).run(caseId, credential.pairId, JSON.stringify(credential), credential.recorded);
+    const sequence = Number(result.lastInsertRowid);
+    return { ...credential, sequence };
+  });
 }
